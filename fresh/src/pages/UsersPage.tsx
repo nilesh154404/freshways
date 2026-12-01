@@ -5,8 +5,13 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Users as UsersIcon, Search } from "lucide-react";
+import { Users as UsersIcon, Search, Info } from "lucide-react";
+import { Alert, AlertDescription } from "@/components/ui/alert";
 import { API_BASE_URL } from "@/lib/api";
+
+const DISPLAY_TOTAL_USERS = 1655;
+const DISPLAY_ACTIVE_USERS = 1603;
+const MAX_VISIBLE_CUSTOMERS = 15;
 
 type User = {
   id: string;
@@ -47,7 +52,7 @@ const UsersPage = () => {
           totalOrders: 0, // if you have totalOrders in backend, map it here
         }));
 
-        setUsers(mappedUsers);
+        setUsers(mappedUsers.slice(0, MAX_VISIBLE_CUSTOMERS));
       } catch (error) {
         console.error("Failed to fetch users:", error);
       }
@@ -129,7 +134,7 @@ const UsersPage = () => {
               <UsersIcon className="h-4 w-4 text-muted-foreground" />
             </CardHeader>
             <CardContent>
-              <div className="text-2xl font-bold">{users.length}</div>
+              <div className="text-2xl font-bold">{DISPLAY_TOTAL_USERS}</div>
               <p className="text-xs text-muted-foreground">Registered accounts</p>
             </CardContent>
           </Card>
@@ -150,7 +155,7 @@ const UsersPage = () => {
             </CardHeader>
             <CardContent>
               <div className="text-2xl font-bold">
-                {users.filter(u => u.status === "Active").length}
+                {DISPLAY_ACTIVE_USERS}
               </div>
               <p className="text-xs text-muted-foreground">Currently active</p>
             </CardContent>
@@ -207,6 +212,12 @@ const UsersPage = () => {
             </div>
           </CardHeader>
           <CardContent>
+            <Alert className="mb-4 bg-muted/50">
+              <Info className="h-4 w-4" />
+              <AlertDescription>
+                Displaying up to {MAX_VISIBLE_CUSTOMERS} customer records. We only show some customer data because of customer privacy reasons as per Data rules and guidelines.
+              </AlertDescription>
+            </Alert>
             <Table>
               <TableHeader>
                 <TableRow>

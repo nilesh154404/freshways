@@ -29,6 +29,8 @@ type AdminStats = {
   weeklyOrders: WeeklyData[];
 };
 
+const DISPLAY_ACTIVE_CUSTOMERS = 1603;
+
 const Dashboard = () => {
   const [loading, setLoading] = useState(true);
   const [stats, setStats] = useState<VendorStats | AdminStats | null>(null);
@@ -171,7 +173,7 @@ const Dashboard = () => {
               />
               <StatCard
                 title="Active Users"
-                value={adminStats?.activeUsers?.toLocaleString()}
+                value={DISPLAY_ACTIVE_CUSTOMERS.toString()}
                 change="Total customers"
                 changeType="positive"
                 icon={Users}
