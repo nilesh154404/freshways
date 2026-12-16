@@ -32,9 +32,10 @@ import {
     SelectValue,
 } from "@/components/ui/select";
 
-import { Eye, Download } from "lucide-react";
+import { Eye, Download, Receipt } from "lucide-react";
 import { toast } from "sonner";
 import { API_BASE_URL } from "@/lib/api";
+import { OrderReceiptDialog } from "@/components/OrderReceiptDialog";
 
 //
 // TYPES
@@ -56,6 +57,7 @@ type ListedOrder = {
     quantity: number;
     amount: string;
     notes: string | null;
+    customizations?: any[];
 };
 
 type Payment = {
@@ -145,8 +147,10 @@ export default function OrdersReport() {
 
     // View Order modal
     const [selectedOrder, setSelectedOrder] = useState<APIOrder | null>(null);
+    const [receiptOrder, setReceiptOrder] = useState<APIOrder | null>(null);
     const role = localStorage.getItem("role");
     const profileId = localStorage.getItem("profileId");
+    const canGenerateReceipt = role === "Admin" || role === "Super Admin" || role === "Vendor";
 
     //
     // FETCH DATA
@@ -511,8 +515,22 @@ export default function OrdersReport() {
                 <Dialog open onOpenChange={() => setSelectedOrder(null)}>
                     <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
                         <DialogHeader>
-                            <DialogTitle>Order #{selectedOrder.id}</DialogTitle>
-                            <DialogDescription>Order items and payments</DialogDescription>
+                            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pr-8">
+                                <div>
+                                    <DialogTitle>Order #{selectedOrder.id}</DialogTitle>
+                                    <DialogDescription>Order items and payments</DialogDescription>
+                                </div>
+                                {canGenerateReceipt && (
+                                    <Button
+                                        size="sm"
+                                        className="gap-2 bg-emerald-600 hover:bg-emerald-700 shrink-0"
+                                        onClick={() => setReceiptOrder(selectedOrder)}
+                                    >
+                                        <Receipt className="h-4 w-4" />
+                                        Generate Receipt
+                                    </Button>
+                                )}
+                            </div>
                         </DialogHeader>
 
                         {/* ITEMS */}
@@ -671,6 +689,13 @@ export default function OrdersReport() {
                     </DialogContent>
                 </Dialog>
             )}
+
+            {/* ORDER RECEIPT MODAL */}
+            <OrderReceiptDialog
+                order={receiptOrder}
+                open={receiptOrder !== null}
+                onClose={() => setReceiptOrder(null)}
+            />
 
         </div>
     );

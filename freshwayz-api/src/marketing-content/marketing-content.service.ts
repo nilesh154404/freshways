@@ -90,6 +90,18 @@ export class MarketingContentService {
       dto.vendorId = user.profileId;
     }
 
+    const vendorId = Number(dto.vendorId);
+    if (!Number.isInteger(vendorId) || vendorId <= 0) {
+      throw new BadRequestException('vendorId is required');
+    }
+
+    const vendor = await this.marketingRepo.manager.findOne(Vendor, {
+      where: { id: vendorId },
+    });
+    if (!vendor) {
+      throw new NotFoundException(`Vendor with ID ${vendorId} not found`);
+    }
+
     const content = new MarketingContent();
 
     content.category = { id: dto.categoryId } as Categories;
@@ -98,9 +110,7 @@ export class MarketingContentService {
       content.product = { id: dto.productId } as Product;
     }
 
-    if (dto.vendorId) {
-      content.vendor = { id: dto.vendorId } as Vendor;
-    }
+    content.vendor = vendor;
 
     content.description = dto.description;
 
@@ -184,6 +194,32 @@ export class MarketingContentService {
 
     const content = await this.marketingRepo.preload({ id, ...dto });
     if (!content) throw new NotFoundException('Marketing content not found');
+
+    if ((dto as any).categoryId !== undefined) {
+      content.category = { id: Number((dto as any).categoryId) } as Categories;
+    }
+
+    if ((dto as any).productId !== undefined) {
+      if ((dto as any).productId === null) {
+        content.product = null as any;
+      } else {
+        content.product = { id: Number((dto as any).productId) } as Product;
+      }
+    }
+
+    if ((dto as any).vendorId !== undefined) {
+      const vendorId = Number((dto as any).vendorId);
+      if (!Number.isInteger(vendorId) || vendorId <= 0) {
+        throw new BadRequestException('vendorId must be a valid vendor ID');
+      }
+      const vendor = await this.marketingRepo.manager.findOne(Vendor, {
+        where: { id: vendorId },
+      });
+      if (!vendor) {
+        throw new NotFoundException(`Vendor with ID ${vendorId} not found`);
+      }
+      content.vendor = vendor;
+    }
 
     // Explicitly handle sources so callers can clear citations by passing []
     if (dto.sources !== undefined) {

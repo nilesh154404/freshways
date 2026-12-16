@@ -61,14 +61,14 @@ export function AppSidebar() {
   return (
     <Sidebar collapsible="icon">
       <SidebarHeader className="border-b border-sidebar-border py-4">
-        <div className="flex flex-col items-center gap-2 px-4">
-          <div className="flex items-center justify-center">
-            {/* <Leaf className="h-5 w-5 text-primary-foreground" /> */}
-            <img src="/public/images/logo.png" alt="logo" />
-          </div>
-          {!open && (
-            <div className="flex flex-col items-center gap-2 px-4">
-              <img src="/public/images/mini_logo.png" alt="logo" />
+        <div className="flex flex-col items-center gap-2 px-3">
+          {open ? (
+            <div className="flex items-center justify-center bg-white rounded-lg px-3 py-1.5 shadow-sm">
+              <img src="/images/logo.png" alt="Freshwayz" className="h-9 w-auto object-contain" />
+            </div>
+          ) : (
+            <div className="flex items-center justify-center bg-white rounded-lg p-1.5 shadow-sm">
+              <img src="/images/mini_logo.png" alt="Freshwayz" className="h-7 w-7 object-contain" />
             </div>
           )}
         </div>

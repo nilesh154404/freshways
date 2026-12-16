@@ -64,7 +64,11 @@ export class MarketingContentController {
         categoryId: { type: 'number', example: 1 },
         productId: { type: 'number', example: 12 },
         description: { type: 'string', example: 'Fresh deals from our store' },
-        vendorId: { type: 'number', example: 2 },
+        vendorId: {
+          type: 'number',
+          example: 2,
+          description: 'Required for Admin/Super Admin; auto-populated from token for Vendor',
+        },
         media_files: {
           type: 'array',
           items: { type: 'string', format: 'binary' },
@@ -86,7 +90,7 @@ export class MarketingContentController {
   ) {
     const data = {
       ...dto,
-      categoryId: Number(dto.categoryId),
+      categoryId: dto.categoryId ? Number(dto.categoryId) : undefined,
       productId: dto.productId ? Number(dto.productId) : undefined,
       vendorId: dto.vendorId ? Number(dto.vendorId) : undefined,
     };
@@ -134,7 +138,12 @@ export class MarketingContentController {
     const data = {
       ...dto,
       categoryId: dto.categoryId ? Number(dto.categoryId) : undefined,
-      productId: dto.productId ? Number(dto.productId) : undefined,
+      productId:
+        dto.productId === '' || dto.productId === null
+          ? null
+          : dto.productId
+            ? Number(dto.productId)
+            : undefined,
       vendorId: dto.vendorId ? Number(dto.vendorId) : undefined,
     };
     return this.marketingService.update(id, data, files?.media_files, req.user);

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, ChangeEvent } from "react";
+import { useState, useEffect, useRef, ChangeEvent } from "react";
 import axios from "axios";
 import { toast } from "sonner";
 import { Plus, Edit, Trash2, MessageSquare, Share2, Send, User, Bookmark, Flag, AlertTriangle } from "lucide-react";
@@ -37,6 +37,7 @@ import {
 
 type CategoryOption = { id: number; name: string };
 type ProductOption = { id: number; name: string };
+type VendorOption = { id: number; name: string };
 
 type MarketingItem = {
   id: number;
@@ -67,7 +68,9 @@ const API_BASE = API_BASE_URL;
 
 const Marketing = () => {
   const [categories, setCategories] = useState<CategoryOption[]>([]);
+  const [vendors, setVendors] = useState<VendorOption[]>([]);
   const [products, setProducts] = useState<ProductOption[]>([]);
+  const [loadingProducts, setLoadingProducts] = useState(false);
   const [items, setItems] = useState<MarketingItem[]>([]);
   const [isDialogOpen, setIsDialogOpen] = useState(false);
   const [editingItem, setEditingItem] = useState<MarketingItem | null>(null);
@@ -83,9 +86,12 @@ const Marketing = () => {
 
   const role = localStorage.getItem("role");
   const profileId = localStorage.getItem("profileId");
+  const isAdmin = role === "Admin" || role === "Super Admin";
+  const productsRequestIdRef = useRef(0);
 
   /* ================= FORM STATE ================= */
   const [formData, setFormData] = useState({
+    vendorId: "",
     categoryId: "1", // ✅ DEFAULT CATEGORY ID = 1
     productId: "",
     description: "",
@@ -98,9 +104,46 @@ const Marketing = () => {
 
   useEffect(() => {
     fetchCategories();
-    fetchProducts();
+    if (isAdmin) {
+      fetchVendors();
+    } else if (profileId) {
+      fetchProducts({ vendorId: profileId });
+    }
     fetchMarketingItems();
   }, []);
+
+  useEffect(() => {
+    if (!isAdmin) return;
+    if (!formData.categoryId) {
+      productsRequestIdRef.current += 1;
+      setProducts([]);
+      setLoadingProducts(false);
+      return;
+    }
+    fetchProducts({ categoryId: formData.categoryId });
+  }, [formData.categoryId, isAdmin]);
+
+  const fetchAllPages = async (baseUrl: string) => {
+    const separator = baseUrl.includes("?") ? "&" : "?";
+    const firstRes = await axios.get<any>(`${baseUrl}${separator}page=1&limit=50`);
+    const firstList = Array.isArray(firstRes.data)
+      ? firstRes.data
+      : (firstRes.data?.items || firstRes.data?.data || []);
+    const totalPages = firstRes.data?.pagination?.totalPages || 1;
+    if (totalPages <= 1) return firstList;
+
+    const rest = await Promise.all(
+      Array.from({ length: totalPages - 1 }, (_, i) =>
+        axios.get<any>(`${baseUrl}${separator}page=${i + 2}&limit=50`)
+      )
+    );
+    return [
+      ...firstList,
+      ...rest.flatMap((r) =>
+        Array.isArray(r.data) ? r.data : (r.data?.items || r.data?.data || [])
+      ),
+    ];
+  };
 
   const fetchCategories = async () => {
     try {
@@ -113,16 +156,54 @@ const Marketing = () => {
     }
   };
 
-  const fetchProducts = async () => {
-    let url = `${API_BASE}/products?page=1&limit=500`;
-    if (role !== "Admin") url += `&vendorId=${profileId}`;
+  const fetchVendors = async () => {
+    try {
+      const list = await fetchAllPages(`${API_BASE}/vendors`);
+      setVendors(
+        list.map((v: any) => ({
+          id: v.id,
+          name: v.businessName || v.ownerName || `Vendor #${v.id}`,
+        }))
+      );
+    } catch {
+      toast.error("Failed to load vendors");
+    }
+  };
+
+  const fetchProducts = async (filters: { vendorId?: string; categoryId?: string }) => {
+    const params = new URLSearchParams();
+    if (filters.vendorId) params.set("vendorId", filters.vendorId);
+    if (filters.categoryId) params.set("categoryId", filters.categoryId);
+
+    if (!params.toString()) {
+      setProducts([]);
+      return;
+    }
+
+    const requestId = ++productsRequestIdRef.current;
+    setLoadingProducts(true);
 
     try {
-      const res = await axios.get<any>(url);
-      const list = res.data?.items || (Array.isArray(res.data) ? res.data : res.data?.data) || [];
-      setProducts(list.map((p: any) => ({ id: p.id, name: p.label || p.name })));
+      const list = await fetchAllPages(`${API_BASE}/products?${params.toString()}`);
+      if (requestId !== productsRequestIdRef.current) return;
+      setProducts(
+        list.map((p: any) => {
+          const baseName = p.label || p.name;
+          const vendorLabel = p.vendor?.businessName || p.vendor?.ownerName;
+          return {
+            id: p.id,
+            name: isAdmin && vendorLabel ? `${baseName} (${vendorLabel})` : baseName,
+          };
+        })
+      );
     } catch {
-      toast.error("Failed to load products");
+      if (requestId === productsRequestIdRef.current) {
+        toast.error("Failed to load products");
+      }
+    } finally {
+      if (requestId === productsRequestIdRef.current) {
+        setLoadingProducts(false);
+      }
     }
   };
 
@@ -186,6 +267,7 @@ const Marketing = () => {
 
   const resetForm = () => {
     setFormData({
+      vendorId: "",
       categoryId: "1", // ✅ reset default
       productId: "",
       description: "",
@@ -208,15 +290,26 @@ const Marketing = () => {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
 
+    if (isAdmin && !formData.vendorId) {
+      toast.error("Please select a vendor");
+      return;
+    }
+
     try {
       setUploading(true);
       const data = new FormData();
 
       data.append("categoryId", formData.categoryId);
-      if (formData.productId) data.append("productId", formData.productId);
+      if (formData.productId) {
+        data.append("productId", formData.productId);
+      } else if (editingItem) {
+        data.append("productId", "");
+      }
       data.append("description", formData.description);
 
-      if (role !== "Admin" && profileId) {
+      if (isAdmin) {
+        data.append("vendorId", formData.vendorId);
+      } else if (profileId) {
         data.append("vendorId", profileId);
       }
 
@@ -253,6 +346,7 @@ const Marketing = () => {
   const handleEdit = (item: MarketingItem) => {
     setEditingItem(item);
     setFormData({
+      vendorId: item.vendorId ? String(item.vendorId) : "",
       categoryId: String(item.category_id),
       productId: item.product_id ? String(item.product_id) : "",
       description: item.description,
@@ -390,13 +484,43 @@ const Marketing = () => {
               </DialogHeader>
 
               <form onSubmit={handleSubmit} className="space-y-4">
+                {/* VENDOR (Admin only) */}
+                {isAdmin && (
+                  <div>
+                    <Label>
+                      Vendor <span className="text-red-500">*</span>
+                    </Label>
+                    <Select
+                      value={formData.vendorId}
+                      onValueChange={(v) =>
+                        setFormData({ ...formData, vendorId: v })
+                      }
+                    >
+                      <SelectTrigger>
+                        <SelectValue placeholder="Select vendor" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {vendors.map((v) => (
+                          <SelectItem key={v.id} value={String(v.id)}>
+                            {v.name}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                )}
+
                 {/* CATEGORY */}
                 <div>
                   <Label>Category</Label>
                   <Select
                     value={formData.categoryId}
                     onValueChange={(v) =>
-                      setFormData({ ...formData, categoryId: v })
+                      setFormData({
+                        ...formData,
+                        categoryId: v,
+                        productId: isAdmin ? "" : formData.productId,
+                      })
                     }
                   >
                     <SelectTrigger>
@@ -412,19 +536,29 @@ const Marketing = () => {
                   </Select>
                 </div>
 
-                {/* PRODUCT */}
+                {/* PRODUCT (Optional) */}
                 <div>
-                  <Label>Product</Label>
+                  <Label>Product (Optional)</Label>
                   <Select
                     value={formData.productId}
                     onValueChange={(v) =>
-                      setFormData({ ...formData, productId: v })
+                      setFormData({ ...formData, productId: v === "__none__" ? "" : v })
                     }
+                    disabled={(isAdmin && !formData.categoryId) || loadingProducts}
                   >
                     <SelectTrigger>
-                      <SelectValue placeholder="Select product" />
+                      <SelectValue
+                        placeholder={
+                          isAdmin && !formData.categoryId
+                            ? "Select a category first"
+                            : loadingProducts
+                              ? "Loading products..."
+                              : "Select product (optional)"
+                        }
+                      />
                     </SelectTrigger>
                     <SelectContent>
+                      <SelectItem value="__none__">None (No product)</SelectItem>
                       {products.map((p) => (
                         <SelectItem key={p.id} value={String(p.id)}>
                           {p.name}
