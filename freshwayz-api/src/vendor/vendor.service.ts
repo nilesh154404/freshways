@@ -43,10 +43,15 @@ export class VendorService {
   //   return this.vendorRepo.save(vendor);
   // }
 
-  async findAll(dto?: RangeDTO): Promise<PaginatedResponse<Vendor>> {
+  // includeOrders (17-Dec-2026): each vendor's orders (with customer delivery details) are
+  // only loaded for Admin callers. Public callers get vendors without orders.
+  async findAll(dto?: RangeDTO, includeOrders = false): Promise<PaginatedResponse<Vendor>> {
     const qb = this.vendorRepo.createQueryBuilder('vendor')
-      .leftJoinAndSelect('vendor.userType', 'userType')
-      .leftJoinAndSelect('vendor.orders', 'orders')
+      .leftJoinAndSelect('vendor.userType', 'userType');
+    if (includeOrders) {
+      qb.leftJoinAndSelect('vendor.orders', 'orders');
+    }
+    qb
       .leftJoinAndSelect('vendor.dailyPrice', 'dailyPrice')
       .leftJoinAndSelect('vendor.vendorSubscriptionPlan', 'vendorSubscriptionPlan')
       .leftJoinAndSelect('vendor.categories', 'categories')
@@ -73,12 +78,14 @@ export class VendorService {
 
     Object.assign(vendor, updateData);
 
-    if (updateData.userTypeId) {
-      const userType = await this.userTypeRepo.findOne({ where: { id: updateData.userTypeId } });
-      if (!userType) throw new NotFoundException('User Type not found');
-
-      vendor.userType = userType;
-    }
+    // DISABLED ON 17-Dec-2026 (security fix): changing a vendor's role through this API is
+    // no longer allowed (userTypeId removed from UpdateVendorDto, see the note there).
+    // if (updateData.userTypeId) {
+    //   const userType = await this.userTypeRepo.findOne({ where: { id: updateData.userTypeId } });
+    //   if (!userType) throw new NotFoundException('User Type not found');
+    //
+    //   vendor.userType = userType;
+    // }
 
     return this.vendorRepo.save(vendor);
   }

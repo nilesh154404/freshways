@@ -32,10 +32,18 @@ export class VendorProductsController {
     return this.vendorProductsService.findAll(dto, vendorId ? Number(vendorId) : undefined);
   }
 
-  @Get(':id')
-  findOne(@Param('id') id: string) {
-    return this.vendorProductsService.findOne(+id);
-  }
+  // ---------------------------------------------------------------------------
+  // DISABLED ON 17-Dec-2026 (security clean-up, audit finding L6)
+  //
+  // Why: GET /vendor-products/:id was an empty NestJS-generated stub. It was public
+  // and only returned the text "This action returns a #id vendorProduct"; it read
+  // nothing. Product details come from GET /products/:id. Nothing in the admin
+  // website, mobile app or API uses it. Now returns 404. The service method is kept.
+  // ---------------------------------------------------------------------------
+  // @Get(':id')
+  // findOne(@Param('id') id: string) {
+  //   return this.vendorProductsService.findOne(+id);
+  // }
 
   @Patch(':id')
   @ApiBearerAuth()

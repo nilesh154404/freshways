@@ -1,7 +1,10 @@
 import { Controller, Post, Body, Get, Param, UseGuards, Redirect, Res, UploadedFiles, UseInterceptors, Query } from '@nestjs/common';
-import { ApiBody, ApiConsumes, ApiTags, ApiOperation, ApiResponse } from '@nestjs/swagger';
+import { ApiBody, ApiConsumes, ApiTags, ApiOperation, ApiResponse, ApiBearerAuth } from '@nestjs/swagger';
+import { JwtAuthGuard } from './guards/jwt-auth.guard';
+import { RolesGuard } from './guards/roles.guard';
+import { Roles } from './decorators/roles.decorator';
 import { AuthService } from './auth.service';
-import { RegisterUserDto } from 'src/user/dto/register-user.dto';
+// import { RegisterUserDto } from 'src/user/dto/register-user.dto'; // only used by the disabled register/user route below
 import { RegisterVendorDto } from 'src/vendor/dto/register-vendor.dto';
 import { AuthDto } from './dto/auth.dto';
 import { RegisterCustomerDto } from 'src/customer/dto/register-customer.dto';
@@ -20,12 +23,31 @@ const multipartMemoryConfig = {
 export class AuthController {
     constructor(private readonly authService: AuthService) { }
 
-    @Post('register/user')
-    @ApiOperation({ summary: 'Register as a User(Admin & Staff)' })
-    @ApiResponse({ status: 201, description: 'User registered successfully' })
-    async registerUser(@Body() dto: RegisterUserDto) {
-        return this.authService.registerUser(dto);
-    }
+    // ---------------------------------------------------------------------------
+    // DISABLED ON 17-Dec-2026 (security fix, audit finding C1)
+    //
+    // Why: this route was PUBLIC (no login) and took the role from the request
+    // body, so anyone could create an "Admin" / "Super Admin" account. It was
+    // abused on 15/16-Dec-2026 to create 2 fake admin accounts.
+    //
+    // The platform has one fixed admin, and no new admins are created through
+    // the API, so the route is commented out: POST /api/auth/register/user now
+    // returns 404. AuthService.registerUser() and RegisterUserDto are kept, so
+    // it can be restored if ever needed.
+    //
+    // If you re-enable it, NEVER leave it public. At minimum:
+    //   @ApiBearerAuth()
+    //   @UseGuards(JwtAuthGuard, RolesGuard)
+    //   @Roles('Super Admin')
+    // and only allow a fixed list of roles (never "Super Admin" from the body).
+    // Preferred alternative: create admins with a one-time server script.
+    // ---------------------------------------------------------------------------
+    // @Post('register/user')
+    // @ApiOperation({ summary: 'Register as a User(Admin & Staff)' })
+    // @ApiResponse({ status: 201, description: 'User registered successfully' })
+    // async registerUser(@Body() dto: RegisterUserDto) {
+    //     return this.authService.registerUser(dto);
+    // }
 
     @Post('register/vendor')
     @ApiOperation({ summary: 'Register as a Vendor' })
@@ -76,7 +98,13 @@ export class AuthController {
         return this.authService.findOneCustomer(username);
     }
 
+    // SECURED 17-Dec-2026 (audit finding C5): was public and returned every customer with
+    // email, phone, DOB and address. Now Admin / Super Admin token only
+    // (no token -> 401, vendor/customer/guest -> 403). Used by the admin website Users page.
     @Get('customer')
+    @ApiBearerAuth()
+    @UseGuards(JwtAuthGuard, RolesGuard)
+    @Roles('Admin', 'Super Admin')
     findCustomes(@Query() dto: RangeDTO) {
         return this.authService.findCustomer(dto);
     }

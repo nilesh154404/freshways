@@ -8,8 +8,15 @@ import {
   Post,
   UploadedFile,
   UseInterceptors,
+  UseGuards,
+  Req,
+  ForbiddenException,
 } from '@nestjs/common';
+import { JwtAuthGuard } from 'src/auth/guards/jwt-auth.guard';
+import { RolesGuard } from 'src/auth/guards/roles.guard';
+import { Roles } from 'src/auth/decorators/roles.decorator';
 import {
+  ApiBearerAuth,
   ApiBody,
   ApiConsumes,
   ApiOperation,
@@ -76,7 +83,12 @@ export class FileUploadController {
     return this.fileService.getFilesByCustomer(customerId);
   }
 
+  // SECURED 17-Dec-2026 (audit finding C5): was public. Now Admin (any vendor) or the vendor
+  // themself (own vendorId only; other ids -> 403). No token -> 401, customer/guest -> 403.
   @Get('vendor/:vendorId')
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('Admin', 'Super Admin', 'Vendor')
   @ApiOperation({ summary: 'Get all file URLs by Vendor ID' })
   @ApiParam({ name: 'vendorId', type: Number, example: 5 })
   @ApiResponse({
@@ -86,12 +98,21 @@ export class FileUploadController {
   })
   async getFilesByVendor(
     @Param('vendorId', ParseIntPipe) vendorId: number,
+    @Req() req: any,
   ): Promise<string[]> {
+    if (req.user?.role?.toLowerCase() === 'vendor' && Number(req.user?.profileId) !== vendorId) {
+      throw new ForbiddenException('You can only view files for your own vendor account');
+    }
     return this.fileService.getFilesByVendor(vendorId);
   }
 
 
+  // SECURED 17-Dec-2026 (audit finding C5): was public. Tenant file lists are an admin view:
+  // Admin / Super Admin only. No token -> 401, others -> 403.
   @Get('msfc/:tenantId')
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('Admin', 'Super Admin')
   @ApiOperation({ summary: 'Get all file URLs by Vendor ID' })
   @ApiParam({ name: 'tenantId', type: Number, example: 5 })
   @ApiResponse({

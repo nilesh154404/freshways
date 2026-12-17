@@ -6,9 +6,11 @@ import { OrderReturn } from './entities/order-return.entity';
 import { Customer } from 'src/customer/entities/customer.entity';
 import { Order } from 'src/orders/entities/order.entity';
 import { Product } from 'src/products/entities/product.entity';
+import { AuthModule } from 'src/auth/auth.module';
 
 @Module({
-  imports: [TypeOrmModule.forFeature([OrderReturn, Customer, Order, Product])],
+  // AuthModule provides JwtAuthGuard / RolesGuard (admin/vendor routes, 17-Dec-2026)
+  imports: [TypeOrmModule.forFeature([OrderReturn, Customer, Order, Product]), AuthModule],
   controllers: [OrderReturnController],
   providers: [OrderReturnService],
 })

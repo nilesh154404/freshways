@@ -102,7 +102,16 @@ export class OrderController {
     return this.orderService.create(createOrderDto);
   }
 
+  // SECURED 17-Dec-2026 (audit findings C4 / C5): was public and listed every order with
+  // customer name, phone and address. Now:
+  //   - Admin / Super Admin: all orders, filters as before
+  //   - Vendor: ONLY their own orders (vendorId is forced to the vendor's own id; the
+  //     vendor website Order Report already sends its own vendorId, so it keeps working)
+  //   - no token -> 401, customer/guest -> 403 (the mobile app does not call this route)
   @Get()
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('Admin', 'Super Admin', 'Vendor')
   @ApiOperation({ summary: 'Get all orders with optional filters and pagination' })
   @ApiResponse({ status: 200, description: 'Paginated orders' })
   @ApiQuery({ name: 'page', required: false, type: Number })
@@ -125,12 +134,15 @@ export class OrderController {
     @Query('startDate') startDate?: string,
     @Query('endDate') endDate?: string,
     @Query('deliveryDate') deliveryDate?: string,
+    @Req() req?: any,
   ) {
+    const isVendor = req?.user?.role?.toLowerCase() === 'vendor';
     return this.orderService.findAll({
       page: dto.page,
       limit: dto.limit,
       customerId,
-      vendorId,
+      // Vendors always see only their own orders, whatever vendorId they send.
+      vendorId: isVendor ? Number(req.user.profileId) : vendorId,
       communityId,
       orderStatus,
       paymentStatus,
@@ -140,55 +152,103 @@ export class OrderController {
     });
   }
 
+  // SECURED 17-Dec-2026 (audit finding C4): was public (any order with customer details).
+  // Now Admin (any order) or a Vendor whose order it is (order vendor, or one of the
+  // order's products belongs to them). No token -> 401, customer/guest -> 403.
+  // Not used by the mobile app or the website.
   @Get(':id')
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('Admin', 'Super Admin', 'Vendor')
   @ApiOperation({ summary: 'Get order by ID' })
   @ApiResponse({ status: 200, type: Order })
-  findOne(@Param('id') id: string) {
+  async findOne(@Param('id') id: string, @Req() req: any) {
+    if (req.user?.role?.toLowerCase() === 'vendor') {
+      await this.orderService.assertVendorCanAccessOrder(+id, Number(req.user.profileId));
+    }
     return this.orderService.findOne(+id);
   }
 
+  // SECURED 17-Dec-2026 (audit finding C4): was public. Now Admin, or a Vendor who owns the
+  // subscription plan. No token -> 401, customer/guest -> 403. Not used by the app or website.
   @Get('vendor-service-plan/:id')
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('Admin', 'Super Admin', 'Vendor')
   @ApiOperation({ summary: 'Get order by vendor service plan ID' })
   @ApiResponse({ status: 200, type: Order })
-  findOneByVendorServicePlan(
+  async findOneByVendorServicePlan(
     @Param('id', ParseIntPipe) id: number,
     @Query('customerId', ParseIntPipe) customerId: number,
+    @Req() req: any,
   ) {
+    if (req.user?.role?.toLowerCase() === 'vendor') {
+      await this.orderService.assertVendorOwnsPlan(id, Number(req.user.profileId));
+    }
     return this.orderService.findOneByVendorServicePlan(id, customerId);
   }
 
+  // SECURED 17-Dec-2026 (audit findings C3 / C4): was public and could change grandTotal.
+  // Now Admin / Super Admin only, and grandTotal / items / customer / vendor / community
+  // can no longer be changed (see UpdateOrderDto). Not used by the app or website.
   @Patch(':id')
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('Admin', 'Super Admin')
   @ApiOperation({ summary: 'Update order by ID' })
   @ApiResponse({ status: 200, type: Order })
   update(@Param('id') id: string, @Body() updateOrderDto: UpdateOrderDto) {
     return this.orderService.update(+id, updateOrderDto);
   }
 
+  // SECURED 17-Dec-2026 (audit finding C4): was public (anyone could soft-delete any order).
+  // Now Admin / Super Admin only. Not used by the app or website.
   @Delete(':id')
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('Admin', 'Super Admin')
   @ApiOperation({ summary: 'Soft delete order by ID' })
   remove(@Param('id') id: string) {
     return this.orderService.remove(+id);
   }
 
+  // SECURED 17-Dec-2026 (audit finding C4): was public and returned a vendor's orders with
+  // customer name, phone and address. Now Admin (any vendor) or the vendor themself
+  // (own vendorId only; other ids -> 403). No token -> 401, customer/guest -> 403.
   @Get('vendor/:vendorId')
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('Admin', 'Super Admin', 'Vendor')
   @ApiOperation({ summary: 'Get orders by vendor ID with pagination' })
   @ApiQuery({ name: 'page', required: false, type: Number })
   @ApiQuery({ name: 'limit', required: false, type: Number })
   getOrdersByVendor(
     @Param('vendorId') vendorId: string,
     @Query() dto: RangeDTO,
+    @Req() req: any,
   ) {
+    if (req.user?.role?.toLowerCase() === 'vendor' && Number(req.user?.profileId) !== +vendorId) {
+      throw new ForbiddenException('You can only view orders for your own vendor account');
+    }
     return this.orderService.getOrdersByVendor(+vendorId, dto);
   }
 
+  // SECURED 17-Dec-2026 (audit finding C4): was public and returned pending orders (with
+  // customer details) for any product. Now Admin (any product) or a Vendor for products
+  // they own (other products -> 403). No token -> 401, customer/guest -> 403.
+  // Used by the admin/vendor website Products page (sends the token via axios).
   @Get('pending-by-product/:productId')
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('Admin', 'Super Admin', 'Vendor')
   @ApiOperation({ summary: 'Get all pending/active orders for a specific product with pagination' })
   @ApiQuery({ name: 'page', required: false, type: Number })
   @ApiQuery({ name: 'limit', required: false, type: Number })
   async getPendingByProductId(
     @Param('productId', ParseIntPipe) productId: number,
     @Query() dto: RangeDTO,
+    @Req() req: any,
   ) {
-    return this.orderService.findPendingByProductId(productId, dto);
+    return this.orderService.findPendingByProductId(productId, dto, req.user);
   }
 }

@@ -405,9 +405,16 @@ export class MarketingContentService {
   }
 
   // Delete comment
-  async deleteComment(commentId: number) {
+  async deleteComment(commentId: number, ownerCustomerId?: number) {
     const comment = await this.commentRepo.findOne({ where: { id: commentId } });
     if (!comment) throw new NotFoundException('Comment not found');
+
+    // 17-Dec-2026 (audit finding H7): when called by a customer, only their own comment.
+    if (ownerCustomerId !== undefined &&
+        (Number(comment.userId) !== Number(ownerCustomerId) ||
+         (comment.userType && comment.userType.toLowerCase() !== 'customer'))) {
+      throw new ForbiddenException('You can only delete your own comment');
+    }
 
     await this.commentRepo.remove(comment);
     return { message: 'Comment deleted successfully' };

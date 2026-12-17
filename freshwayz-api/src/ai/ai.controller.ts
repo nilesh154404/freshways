@@ -113,6 +113,8 @@ import {
   UploadedFiles,
   UseInterceptors,
   UseGuards,
+  Req,
+  ForbiddenException,
 } from '@nestjs/common';
 import {
   ApiBody,
@@ -122,6 +124,19 @@ import {
   ApiTags,
   ApiBearerAuth,
 } from '@nestjs/swagger';
+
+// 17-Dec-2026 (audit finding C7): the three health routes below already required a Customer
+// token, but the userId came from the request, so a customer could read or overwrite ANOTHER
+// customer's health data. A customer may now only use their OWN id (others -> 403).
+// The mobile app already sends the logged-in customer's id, so it is not affected.
+// Normal login tokens carry the customer id in `profileId`; Google-login tokens have no
+// profileId but their `sub` is the customer id.
+function assertOwnCustomerId(req: any, requestedId: number) {
+  const ownId = Number(req.user?.profileId ?? req.user?.sub);
+  if (!Number.isFinite(ownId) || ownId !== Number(requestedId)) {
+    throw new ForbiddenException('You can only access your own health data');
+  }
+}
 import { FileInterceptor, FilesInterceptor } from '@nestjs/platform-express';
 import { AiService } from './ai.service';
 import { ChatDto } from './chat.dto';
@@ -163,7 +178,8 @@ export class AiController {
   @Roles('Customer')
   @ApiBody({ type: UpsertHealthProfileDto })
   @ApiOkResponse({ type: HealthAnalysisResponseDto })
-  async upsertHealthProfile(@Body() body: UpsertHealthProfileDto) {
+  async upsertHealthProfile(@Body() body: UpsertHealthProfileDto, @Req() req: any) {
+    assertOwnCustomerId(req, body.userId); // 17-Dec-2026: own profile only
     const result = await this.aiService.upsertHealthProfile(body);
     return {
       healthScore: result.healthScore,
@@ -187,7 +203,8 @@ export class AiController {
     example: 101,
   })
   @ApiOkResponse({ type: HealthProfileResponseDto })
-  async getHealthProfile(@Query('userId', ParseIntPipe) userId: number) {
+  async getHealthProfile(@Query('userId', ParseIntPipe) userId: number, @Req() req: any) {
+    assertOwnCustomerId(req, userId); // 17-Dec-2026: own profile only
     return this.aiService.getHealthProfile(userId);
   }
 
@@ -201,7 +218,8 @@ export class AiController {
     example: 101,
   })
   @ApiOkResponse({ type: HealthInsightsResponseDto })
-  async getHealthInsights(@Query('userId', ParseIntPipe) userId: number) {
+  async getHealthInsights(@Query('userId', ParseIntPipe) userId: number, @Req() req: any) {
+    assertOwnCustomerId(req, userId); // 17-Dec-2026: own insights only
     return this.aiService.getHealthInsights(userId);
   }
 

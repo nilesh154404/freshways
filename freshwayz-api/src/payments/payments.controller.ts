@@ -1,6 +1,7 @@
 import { Controller, Get, Post, Body, Query, Param, Res, Req, NotFoundException, BadRequestException, Logger, Headers } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiResponse, ApiBody, ApiHeader, ApiQuery } from '@nestjs/swagger';
-import { PaymentsService, paymentDebugLogs } from './payments.service';
+import { PaymentsService } from './payments.service';
+// paymentDebugLogs is no longer imported: only the disabled GET /payments/debug-logs route used it.
 import { CreatePaymentDto } from './dto/create-payment.dto';
 import type { Request, Response } from 'express';
 import PDFDocument from 'pdfkit';
@@ -160,10 +161,20 @@ export class PaymentsController {
     }
   }
 
-  @Get('debug-logs')
-  getDebugLogs() {
-    return paymentDebugLogs;
-  }
+  // ---------------------------------------------------------------------------
+  // DISABLED ON 17-Dec-2026 (security fix, audit findings H3 / C9)
+  //
+  // Why: this route was PUBLIC and returned the last 20 decrypted payment-gateway
+  // responses (payer name, email, phone, amount, transaction ids). Decrypted request
+  // envelopes can also contain the Dexpert gateway username/password. It is a debug
+  // tool only: not used by the admin website or the mobile app. Now returns 404.
+  // The in-memory paymentDebugLogs array in PaymentsService is left as-is.
+  // Do NOT re-enable publicly; use server logs (without personal data) instead.
+  // ---------------------------------------------------------------------------
+  // @Get('debug-logs')
+  // getDebugLogs() {
+  //   return paymentDebugLogs;
+  // }
 
   @Get('response')
   @Post('response')

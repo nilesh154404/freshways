@@ -24,6 +24,12 @@ import { RolesGuard } from 'src/auth/guards/roles.guard';
 import { Roles } from 'src/auth/decorators/roles.decorator';
 import { RangeDTO } from 'src/helpers/pagination/dto/range.dto';
 
+// 17-Dec-2026 (audit finding H7): customer id of the logged-in customer. Normal login tokens
+// carry it in `profileId`; Google-login tokens have no profileId but `sub` is the customer id.
+function tokenCustomerId(req: any): number {
+  return Number(req.user?.profileId ?? req.user?.sub);
+}
+
 @ApiTags('Marketing Content')
 @Controller('marketing')
 export class MarketingContentController {
@@ -164,11 +170,15 @@ export class MarketingContentController {
   @Roles('Customer')
   @ApiOperation({ summary: 'Save or unsave a marketing post (Customer only)' })
   @ApiResponse({ status: 403, description: 'Forbidden — Guest users cannot save posts' })
+  // 17-Dec-2026 (audit finding H7): the customer is taken from the login token, not from the
+  // body, so nobody can save/unsave posts as another customer. (The mobile app sends no body
+  // here, so before this fix saves were stored without a user; now they get the real customer.)
   async toggleSave(
     @Param('id') id: number,
-    @Body() body: { userId: number; userType?: string }
+    @Body() body: { userId: number; userType?: string },
+    @Req() req: any,
   ) {
-    return this.marketingService.toggleSave(id, body.userId, body.userType || 'Customer');
+    return this.marketingService.toggleSave(id, tokenCustomerId(req), 'Customer');
   }
 
   // Add comment — Customer only
@@ -189,21 +199,25 @@ export class MarketingContentController {
       required: ['text', 'userId'],
     },
   })
+  // 17-Dec-2026 (audit finding H7): the comment author is taken from the login token, not from
+  // body.userId, so nobody can comment as another customer. Body format unchanged for the app.
   async addComment(
     @Param('id') id: number,
-    @Body() body: { text: string; userId: number; userType?: string }
+    @Body() body: { text: string; userId: number; userType?: string },
+    @Req() req: any,
   ) {
-    return this.marketingService.addComment(id, body.text, body.userId, body.userType || 'Customer');
+    return this.marketingService.addComment(id, body.text, tokenCustomerId(req), 'Customer');
   }
 
   // Delete comment — Customer only
+  // 17-Dec-2026 (audit finding H7): a customer may only delete their OWN comment (others -> 403).
   @Delete('comment/:commentId')
   @ApiBearerAuth()
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('Customer')
   @ApiOperation({ summary: 'Delete a comment (Customer only)' })
-  async deleteComment(@Param('commentId') commentId: number) {
-    return this.marketingService.deleteComment(commentId);
+  async deleteComment(@Param('commentId') commentId: number, @Req() req: any) {
+    return this.marketingService.deleteComment(commentId, tokenCustomerId(req));
   }
 
 // Share post + generate deep link

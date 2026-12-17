@@ -1,7 +1,9 @@
 import {
+  BadRequestException,
   Injectable,
   InternalServerErrorException,
   Logger,
+  NotFoundException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
@@ -119,14 +121,62 @@ export class PaymentsService {
       );
     }
 
+    // -------------------------------------------------------------------------
+    // SECURITY FIX 17-Dec-2026 (audit findings C2 / C9 / M3)
+    // 1) The amount is no longer trusted from the client. It must match the order's
+    //    server-calculated grandTotal (POST /orders computes it from daily prices,
+    //    discounts and customizations). Example: order total 20 -> sending 10 or 100
+    //    is rejected with 400 and nothing is created.
+    //    Emergency switch (.env): PAYMENT_AMOUNT_CHECK=server -> do not reject; log the
+    //    mismatch and charge the server total instead. Default (unset/"strict") rejects.
+    // 2) Orders that are already PAID, cancelled or have no positive total are refused.
+    // 3) Client text (transactionId, name, phone, email) is cleaned before it is put
+    //    into the gateway request, so "&key=value" can no longer be injected
+    //    (this injection was used on 15/16-Dec-2026 to forge "status=SUCCESS").
+    // The request body format is unchanged, so the live mobile app keeps working.
+    // -------------------------------------------------------------------------
+    const order = await this.orderRepository.findOne({
+      where: { id: createPaymentDto.orderId },
+    });
+    if (!order || order.isDeleted) {
+      throw new NotFoundException(`Order ${createPaymentDto.orderId} not found`);
+    }
+    if (order.paymentStatus === 'PAID') {
+      throw new BadRequestException('This order is already paid.');
+    }
+    if (order.orderStatus === 'CANCELLED') {
+      throw new BadRequestException('This order is cancelled and cannot be paid.');
+    }
+    const orderTotal = Number(order.grandTotal);
+    if (!Number.isFinite(orderTotal) || orderTotal <= 0) {
+      throw new BadRequestException('This order has no payable amount.');
+    }
+    const requestedAmt = Number(createPaymentDto.amount);
+    const amountMatches =
+      Number.isFinite(requestedAmt) && Math.abs(requestedAmt - orderTotal) <= 0.05;
+    if (!amountMatches) {
+      const mode = (this.configService.get<string>('PAYMENT_AMOUNT_CHECK') || 'strict').toLowerCase();
+      this.logger.warn(
+        `initiatePayment: amount mismatch for order ${order.id}. Order total=${orderTotal}, requested=${createPaymentDto.amount} (mode=${mode})`,
+      );
+      if (mode !== 'server') {
+        throw new BadRequestException(
+          `Payment amount does not match the order total (${orderTotal}).`,
+        );
+      }
+    }
+
     // Always generate a completely unique transaction ID to prevent Dexpert
     // "resubmitted" errors in case the frontend retries with the same transactionId.
-    const baseTxnId = createPaymentDto.transactionId
-      ? createPaymentDto.transactionId + '_'
-      : 'TXN';
+    // Client-supplied prefix is restricted to letters, digits, "_" and "-" (max 40).
+    const safeClientTxn = String(createPaymentDto.transactionId || '')
+      .replace(/[^A-Za-z0-9_-]/g, '')
+      .slice(0, 40);
+    const baseTxnId = safeClientTxn ? safeClientTxn + '_' : 'TXN';
     const randomHex = crypto.randomBytes(6).toString('hex').toUpperCase();
     const txnId = `${baseTxnId}${randomHex}`;
-    const txnAmt = createPaymentDto.amount;
+    // Always charge the server-calculated order total (same number format as before).
+    const txnAmt = orderTotal;
 
     // Save pending payment to DB
     try {
@@ -150,11 +200,17 @@ export class PaymentsService {
       );
     }
 
-    const customerName = createPaymentDto.customerName || '';
+    // Clean client text before it goes into the "&key=value" gateway request (17-Dec-2026).
+    // Normal names / phones / emails are unchanged; characters such as & = ? # % + < > " are removed.
+    const customerName = String(createPaymentDto.customerName || '')
+      .replace(/[^\p{L}\p{N} .'-]/gu, '')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 60);
     const pfname = customerName.split(' ')[0] || '';
     const plname = customerName.split(' ').slice(1).join(' ') || '';
-    const pmno = createPaymentDto.phoneNumber || '';
-    const pemail = createPaymentDto.email || '';
+    const pmno = String(createPaymentDto.phoneNumber || '').replace(/[^0-9]/g, '').slice(0, 15);
+    const pemail = String(createPaymentDto.email || '').replace(/[^A-Za-z0-9@._-]/g, '').slice(0, 100);
     const settlement_split = `online_${txnAmt}~`;
 
     const routerUrl = `?mcode=${this.merchantCode}&uname=${this.username}&psw=${this.password}&amount=${txnAmt}&settlement_split=${settlement_split}&mtxnId=${txnId}&pfname=${pfname}&plname=${plname}&pmno=${pmno}&pemail=${pemail}&padd=&surl=${this.urlSuccess}&furl=${this.urlFail}&udf6=`;
@@ -344,6 +400,23 @@ export class PaymentsService {
         );
       }
 
+      // SECURITY (17-Dec-2026, C9): same forged-envelope check as the webhook. The browser
+      // return route could also be fed our own encrypted request to mark an order PAID.
+      const forgedReason = this.detectForgedEnvelope(decText);
+      if (forgedReason) {
+        this.logger.warn(`Redirect REJECTED: forged/replayed message (${forgedReason}). Payment not updated.`);
+        await this.writePaymentLog({
+          source: 'redirect',
+          outcome: forgedReason,
+          rawPayload: { note: 'Rejected forged or replayed gateway message (security check)' },
+        });
+        return {
+          success: false,
+          message: 'Invalid payment response',
+          orderStatus: 'Verification Failed',
+        };
+      }
+
       const parsed = DexpertCryptoUtil.parseDecryptedQuery(decText);
 
       this.logger.log(`Raw decrypted decText: "${decText}"`);
@@ -505,6 +578,19 @@ export class PaymentsService {
           rawPayload: { error: 'decryption_failed', message: decryptErr.message },
         });
         return { acknowledged: true, outcome: 'decryption_failed' };
+      }
+
+      // 2b. SECURITY (17-Dec-2026, C9): reject our own replayed request envelopes and
+      //     injected duplicate fields before anything else is read from the message.
+      const forgedReason = this.detectForgedEnvelope(decryptedText);
+      if (forgedReason) {
+        this.logger.warn(`Webhook REJECTED: forged/replayed message (${forgedReason}). Payment not updated.`);
+        await this.writePaymentLog({
+          source: 'webhook',
+          outcome: forgedReason,
+          rawPayload: { note: 'Rejected forged or replayed gateway message (security check)' },
+        });
+        return { acknowledged: true, outcome: forgedReason };
       }
 
       // 3. Parse all 15 Dexpert fields
@@ -725,6 +811,39 @@ export class PaymentsService {
       rawPayload: { note: 'Empty payload received' },
     });
     return { acknowledged: true, outcome: 'missing_fields' };
+  }
+
+  // ===========================================================================
+  // SECURITY FIX 17-Dec-2026 (audit finding C9): detectForgedEnvelope
+  //
+  // On 15/16-Dec-2026 an attacker called /payments/initiate with a transactionId
+  // like "TXN...&status=SUCCESS&x=", took the encryptedQuery our server returned
+  // (our OWN encrypted gateway REQUEST) and posted it to the webhook. The webhook
+  // could decrypt it (it also tries the request key pair) and marked order #238 PAID.
+  //
+  // Every request envelope our server builds contains the gateway login fields
+  // "uname" and "psw". A genuine Dexpert response never contains them (it would leak
+  // the merchant password). So any decrypted message with those fields, or with a
+  // duplicated key (a sign of "&key=value" injection), is rejected. Real Dexpert
+  // responses are not affected.
+  // Returns a reason string when the message must be rejected, otherwise null.
+  // ===========================================================================
+  private detectForgedEnvelope(decryptedText: string): string | null {
+    const seen = new Set<string>();
+    for (const pair of String(decryptedText || '').split('&')) {
+      const eqIdx = pair.indexOf('=');
+      if (eqIdx === -1) continue;
+      const key = pair.substring(0, eqIdx).replace(/[\s\t\r\n]/g, '').trim().toLowerCase();
+      if (!key) continue;
+      if (key === 'uname' || key === 'psw') {
+        return 'request_envelope_replayed';
+      }
+      if (seen.has(key)) {
+        return 'duplicate_field_injection';
+      }
+      seen.add(key);
+    }
+    return null;
   }
 
   // ===========================================================================

@@ -684,7 +684,47 @@ export class OrderService {
     return paginate(qb, dto);
   }
 
-  async findPendingByProductId(productId: number, dto?: RangeDTO): Promise<PaginatedResponse<Order>> {
+  // 17-Dec-2026: a vendor may access an order if it is their order, or if any product in it
+  // belongs to them (same rule as the vendor filter in findAll for mixed orders).
+  async assertVendorCanAccessOrder(orderId: number, vendorId: number): Promise<void> {
+    const order = await this.orderRepo.findOne({
+      where: { id: orderId },
+      relations: ['vendor', 'listedOrders', 'listedOrders.product', 'listedOrders.product.vendor'],
+    });
+    if (!order) throw new NotFoundException('Order not found');
+    const ownsOrder = order.vendor?.id === vendorId;
+    const ownsProduct = (order.listedOrders || []).some((lo) => lo.product?.vendor?.id === vendorId);
+    if (!ownsOrder && !ownsProduct) {
+      throw new ForbiddenException('You can only view your own orders');
+    }
+  }
+
+  // 17-Dec-2026: a vendor may only read orders of a subscription plan that belongs to them.
+  async assertVendorOwnsPlan(planId: number, vendorId: number): Promise<void> {
+    const plan = await this.vendorSubscriptionPlanRepo.findOne({
+      where: { id: planId },
+      relations: ['vendor'],
+    });
+    if (!plan) throw new NotFoundException('Subscription plan not found');
+    if (plan.vendor?.id !== vendorId) {
+      throw new ForbiddenException('You can only view orders for your own subscription plans');
+    }
+  }
+
+  async findPendingByProductId(productId: number, dto?: RangeDTO, user?: any): Promise<PaginatedResponse<Order>> {
+    // 17-Dec-2026: a Vendor may only see pending orders for products they own.
+    // Admin calls (and internal calls without a user) are unchanged.
+    if (user && user.role?.toLowerCase() === 'vendor') {
+      const product = await this.productRepo.findOne({
+        where: { id: productId },
+        relations: ['vendor'],
+      });
+      if (!product) throw new NotFoundException(`Product ID ${productId} not found`);
+      if (!product.vendor || product.vendor.id !== Number(user.profileId)) {
+        throw new ForbiddenException('You can only view orders for your own products');
+      }
+    }
+
     const qb = this.orderRepo
       .createQueryBuilder('order')
       .leftJoinAndSelect('order.customer', 'customer')

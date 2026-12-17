@@ -502,7 +502,11 @@ const CustomerProductList = () => {
     try {
       setConfirmPlanId(vendorSubscriptionPlanId);
       // Fetch customer profile default details
-      const response = await fetch(`${API_URL}/customer/${customerId}`);
+      // GET /customer/:id requires login since 17-Dec-2026 (customer can read only own profile)
+      const token = localStorage.getItem('accessToken');
+      const response = await fetch(`${API_URL}/customer/${customerId}`, {
+        headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+      });
       if (response.ok) {
         const customerData = await response.json();
         setDeliveryDetails({

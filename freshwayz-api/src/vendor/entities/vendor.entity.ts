@@ -6,6 +6,15 @@ import { Product } from "src/products/entities/product.entity";
 import { UserType } from "src/user-type/entities/user-type.entity";
 import { VendorSubscriptionPlan } from "src/vendor-subscription-plan/entities/vendor-subscription-plan.entity";
 import { Entity, PrimaryGeneratedColumn, Column, OneToOne, JoinColumn, ManyToOne, OneToMany, ManyToMany, JoinTable } from "typeorm";
+import { Expose } from "class-transformer";
+
+// SECURITY 17-Dec-2026 (audit finding C5): bank details and the vendor's order list are
+// PRIVATE. The global ClassSerializerInterceptor now leaves them out of every API response
+// (vendor objects nested in /products, /marketing, orders, subscriptions, ...).
+// They are only returned where the controller explicitly serializes with this group:
+// GET/PATCH /vendors... for an Admin or for the vendor themself.
+// (Database columns are unchanged.)
+export const VENDOR_PRIVATE_GROUP = 'vendor-private';
 
 @Entity()
 export class Vendor {
@@ -31,12 +40,15 @@ export class Vendor {
     @Column({ nullable: true })
     ownerName: string;
 
+    @Expose({ groups: [VENDOR_PRIVATE_GROUP] })
     @Column({ nullable: true })
     bankName?: string;
 
+    @Expose({ groups: [VENDOR_PRIVATE_GROUP] })
     @Column({ nullable: true })
     accountNumber?: string;
 
+    @Expose({ groups: [VENDOR_PRIVATE_GROUP] })
     @Column({ nullable: true })
     ifscCode?: string;
 
@@ -47,6 +59,8 @@ export class Vendor {
     @ManyToOne(() => UserType, t => t.vendors, { nullable: false })
     userType: UserType;
 
+    // Private: contains customers' delivery details (only Admin sees it via GET /vendors).
+    @Expose({ groups: [VENDOR_PRIVATE_GROUP] })
     @OneToMany(() => Order, order => order.vendor)
     orders: Order[];
 

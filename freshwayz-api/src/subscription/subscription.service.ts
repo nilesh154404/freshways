@@ -50,12 +50,18 @@ export class SubscriptionService {
     return this.subscriptionRepo.save(subscription);
   }
 
-  async findAll(dto?: RangeDTO): Promise<PaginatedResponse<Subscription>> {
+  // vendorId (17-Dec-2026): when called by a Vendor token, only that vendor's plans are returned.
+  // Admin calls pass no vendorId and get everything, as before.
+  async findAll(dto?: RangeDTO, vendorId?: number): Promise<PaginatedResponse<Subscription>> {
     const qb = this.subscriptionRepo.createQueryBuilder('subscription')
       .leftJoinAndSelect('subscription.customer', 'customer')
       .leftJoinAndSelect('subscription.plan', 'plan')
       .leftJoinAndSelect('plan.vendor', 'vendor')
       .orderBy('subscription.id', 'DESC');
+
+    if (vendorId !== undefined) {
+      qb.where('vendor.id = :vendorId', { vendorId });
+    }
 
     return paginate(qb, dto);
   }

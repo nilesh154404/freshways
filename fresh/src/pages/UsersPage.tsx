@@ -35,7 +35,11 @@ const UsersPage = () => {
   useEffect(() => {
     const fetchUsers = async () => {
       try {
-        const res = await fetch(`${API_BASE_URL}/auth/customer`);
+        // GET /auth/customer is Admin-only since 17-Dec-2026, so send the admin's token
+        const token = localStorage.getItem("accessToken");
+        const res = await fetch(`${API_BASE_URL}/auth/customer`, {
+          headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+        });
         const data = await res.json();
         const list = Array.isArray(data) ? data : (data?.data || data?.items || []);
 

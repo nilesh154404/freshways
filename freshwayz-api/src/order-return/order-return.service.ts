@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException, BadRequestException } from '@nestjs/common';
+import { Injectable, NotFoundException, BadRequestException, ForbiddenException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, IsNull } from 'typeorm';
 import { CreateOrderReturnDto } from './dto/create-order-return.dto';
@@ -127,13 +127,43 @@ export class OrderReturnService {
     await this.orderReturnRepo.remove(request);
   }
 
-  async confirmCancel(id: number): Promise<OrderReturn> {
+  // 17-Dec-2026: for Vendor tokens, the request must be on the vendor's own order or product
+  // (same rule as findByVendorId / confirmCancel). Admin and other callers pass through.
+  async assertVendorOwnsRequest(id: number, user?: any): Promise<void> {
+    if (!user || user.role?.toLowerCase() !== 'vendor') return;
     const request = await this.orderReturnRepo.findOne({
       where: { id },
-      relations: ['order'],
+      relations: ['order', 'order.vendor', 'product', 'product.vendor'],
     });
     if (!request) {
       throw new NotFoundException(`Refund/Cancel request with ID ${id} not found`);
+    }
+    const vendorId = Number(user.profileId);
+    const ownsOrder = request.order?.vendor?.id === vendorId;
+    const ownsProduct = request.product?.vendor?.id === vendorId;
+    if (!ownsOrder && !ownsProduct) {
+      throw new ForbiddenException('You can only access cancellation requests for your own orders');
+    }
+  }
+
+  async confirmCancel(id: number, user?: any): Promise<OrderReturn> {
+    const request = await this.orderReturnRepo.findOne({
+      where: { id },
+      relations: ['order', 'order.vendor', 'product', 'product.vendor'],
+    });
+    if (!request) {
+      throw new NotFoundException(`Refund/Cancel request with ID ${id} not found`);
+    }
+
+    // 17-Dec-2026: a Vendor may only approve requests on their own order or product
+    // (same rule as findByVendorId). Admin calls are unchanged.
+    if (user && user.role?.toLowerCase() === 'vendor') {
+      const vendorId = Number(user.profileId);
+      const ownsOrder = request.order?.vendor?.id === vendorId;
+      const ownsProduct = request.product?.vendor?.id === vendorId;
+      if (!ownsOrder && !ownsProduct) {
+        throw new ForbiddenException('You can only approve cancellation requests for your own orders');
+      }
     }
 
     request.status = 'CANCELLED';

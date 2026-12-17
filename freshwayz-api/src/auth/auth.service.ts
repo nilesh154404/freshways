@@ -514,10 +514,17 @@ Provide concise, actionable insights specific to this person's combined health p
 
         let customer = await this.customerRepo.findOne({ where: { email: googleUser.email } });
         if (!customer) {
+            // FIXED 17-Dec-2026: new Google customers were saved with userType id 2, which is
+            // "Vendor" in the user_type table (1 = Customer). Look the role up by name, the same
+            // way normal customer registration does, so the correct "Customer" role is stored.
+            // Only affects NEW Google sign-ups; existing customers are not changed.
+            const customerType = await this.userTypeRepo.findOne({ where: { typeName: 'Customer' } });
+            if (!customerType) throw new BadRequestException('UserType "Customer" not found');
+
             customer = this.customerRepo.create({
                 email: googleUser.email,
                 fullName: googleUser.fullName,
-                userType: { id: 2 }
+                userType: customerType,
             });
             await this.customerRepo.save(customer);
         }
